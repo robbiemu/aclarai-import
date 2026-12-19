@@ -1,0 +1,97 @@
+"""Attributed raw sources. Conversion never grants authority to publish."""
+
+from hashlib import sha256
+from pathlib import Path
+import re
+
+from aclarai_contracts import Document, Passage, Ref, Scope
+
+API_VERSION = 1
+
+
+def document(
+    scope: Scope, source_id: str, text: str, kind: str, *, title="", author=""
+) -> Document:
+    if kind not in {"conversation", "paper", "experiment", "markdown"}:
+        raise ValueError("unsupported raw format")
+    if (
+        scope.provider == "hindsight"
+        or "hindsight-generated" in text
+        or "<!-- aclarai:review " in text
+    ):
+        raise ValueError("existing knowledge and generated text are not raw inputs")
+    revision = sha256(text.encode()).hexdigest()
+    blocks = []
+    pattern = (
+        r"[^\r\n]+"
+        if kind == "conversation"
+        else r"\S[^\r\n]*(?:\r?\n(?![ \t]*\r?\n)[^\r\n]+)*"
+    )
+    for m in re.finditer(pattern, text):
+        start = m.start()
+        role = author
+        if kind == "conversation":
+            who = re.match(r"([^:\r\n]{1,80}):[ \t]+", m[0])
+            if who:
+                role = who[1].strip()
+                start += who.end()
+        if text[start : m.end()].strip():
+            blocks.append(
+                Passage(
+                    source_id,
+                    revision,
+                    text[start : m.end()],
+                    start,
+                    m.end(),
+                    title,
+                    role,
+                )
+            )
+    if not blocks:
+        raise ValueError("empty raw document")
+    return Document(
+        Ref(scope, source_id, "document", revision, 0, len(text)),
+        kind,
+        tuple(blocks),
+        author,
+    )
+
+
+def convert(manager, scope, source_id, path: Path):
+    """Explicit bridge for the legacy PluginManager and its format entry points.
+
+    Converted spans refer to the rendered artifact, never to inferred locations in
+    the raw file. The parent hash identifies the distinct original bytes.
+    """
+    raw = path.read_bytes()
+    text = raw.decode("utf-8")
+    if (
+        scope.provider == "hindsight"
+        or "hindsight-generated" in text
+        or "<!-- aclarai:review " in text
+    ):
+        raise ValueError("not an eligible raw input")
+    plugin = manager.find_accepting_plugin(text)
+    if plugin is None:
+        raise ValueError("no format plugin")
+    result = []
+    for i, output in enumerate(plugin.convert(text, path)):
+        doc = document(
+            scope,
+            f"{source_id}/{i}",
+            output.markdown_text,
+            "markdown",
+            title=output.title,
+            author=(output.metadata or {}).get("author", ""),
+        )
+        doc.metadata.update(
+            {
+                "aclarai-import": {
+                    "source": source_id,
+                    "sha256": sha256(raw).hexdigest(),
+                    "converter": type(plugin).__name__,
+                }
+            }
+        )
+        result.append(doc)
+    return tuple(result)

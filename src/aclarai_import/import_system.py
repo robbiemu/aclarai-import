@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -36,6 +37,22 @@ class ImportSystemError(Exception):
     """Base exception for import system errors."""
 
     pass
+
+
+def _reject_symlinks(path: Path) -> None:
+    """Inspect parents first, including dangling links. Requires stable directories."""
+    for part in (*reversed(path.parents), path):
+        if part.is_symlink():
+            raise ImportSystemError(f"Refusing symbolic link: {part}")
+
+
+def _destination(root: Path, relative: str | Path) -> Path:
+    path = Path(relative)
+    if path.anchor or ".." in path.parts or "\\" in str(path):
+        raise ImportSystemError(
+            f"Expected a relative path under the destination: {path}"
+        )
+    return root / path
 
 
 def calculate_file_hash(file_path: Path) -> str:
@@ -71,6 +88,7 @@ def is_duplicate_import(
         True if file is a duplicate, False otherwise
     """
     import_log_file = import_log_dir / "imported_files.json"
+    _reject_symlinks(import_log_file)
     if not import_log_file.exists():
         return False
     try:
@@ -95,6 +113,7 @@ def record_import(
         output_files: List of output files created during import
     """
     import_log_file = import_log_dir / "imported_files.json"
+    _reject_symlinks(import_log_file)
     # Create directory if it doesn't exist
     import_log_dir.mkdir(parents=True, exist_ok=True)
     # Read existing log or create new one
@@ -127,20 +146,13 @@ def record_import(
         # Don't raise - import succeeded even if logging failed
 
 
-def write_file_atomically(target_path: Path, content: str):
-    """
-    Write file content atomically using .tmp -> fsync -> rename pattern.
-    This follows the atomic write pattern specified in the architecture docs
-    to prevent corruption and partial reads by other processes like Obsidian.
-    Args:
-        target_path: Final path where file should be written
-        content: Content to write to the file
-    """
-    target_path = Path(target_path)
-    # Create parent directory if it doesn't exist
-    target_path.parent.mkdir(parents=True, exist_ok=True)
+@contextlib.contextmanager
+def _staged_file(target_path: Path, content: str) -> Iterator[Path]:
+    """Flush complete contents in the destination directory before publication."""
+    _reject_symlinks(target_path)
     temp_file = None
     try:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(
             mode="w",
             dir=target_path.parent,
@@ -152,12 +164,39 @@ def write_file_atomically(target_path: Path, content: str):
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        temp_file.replace(target_path)
+        yield temp_file
     except Exception as e:
+        raise ImportSystemError(f"Failed to write file {target_path}: {e}") from e
+    finally:
         if temp_file is not None:
             with contextlib.suppress(OSError):
                 temp_file.unlink()
-        raise ImportSystemError(f"Failed to write file {target_path}: {e}") from e
+
+
+def write_file_atomically(target_path: Path, content: str):
+    """Atomically replace a file, e.g. the mutable duplicate log."""
+    target_path = Path(target_path)
+    with _staged_file(target_path, content) as staged:
+        staged.replace(target_path)
+
+
+def _publish_markdown(target: Path, content: str, source_hash: str) -> Path:
+    """Create a new name atomically. Never replace a previous import or user file."""
+    with _staged_file(target, content) as staged:
+        candidate = target
+        index = 0
+        while True:
+            try:
+                # link fails if another writer claims this name, even mid-import.
+                os.link(staged, candidate, follow_symlinks=False)
+                return candidate
+            except FileExistsError:
+                _reject_symlinks(candidate)
+                index += 1
+                number = "" if index == 1 else f"_{index}"
+                candidate = target.with_name(
+                    f"{target.stem}_{source_hash[:12]}{number}{target.suffix}"
+                )
 
 
 def ensure_defaults(md: MarkdownOutput, path: Path) -> MarkdownOutput:
@@ -240,10 +279,10 @@ class Tier1ImportSystem:
         logs: str | Path = ".aclarai/import_logs",
         plugin_manager: PluginManager | None = None,
     ):
-        """Set explicit output paths. No files are written until an import."""
+        """Use a dedicated, stable directory and a single writer for the shared log."""
         self.vault_path = Path(vault_path)
-        self.tier1_dir = self.vault_path / tier1
-        self.import_log_dir = self.vault_path / logs
+        self.tier1_dir = _destination(self.vault_path, tier1)
+        self.import_log_dir = _destination(self.vault_path, logs)
         self.orchestrator = ImportOrchestrator(plugin_manager)
         self.plugin_manager = self.orchestrator.plugin_manager
 
@@ -280,7 +319,8 @@ class Tier1ImportSystem:
             ImportSystemError: If import fails
         """
         source_path = Path(source_path)
-        if not source_path.exists():
+        _reject_symlinks(source_path)
+        if not source_path.is_file():
             raise ImportSystemError(f"Source file does not exist: {source_path}")
 
         logger.info(f"Starting import of {source_path}")
@@ -340,11 +380,10 @@ class Tier1ImportSystem:
                 else:
                     filename = generate_output_filename(md, source_path)
 
-                output_path = tier1_dir / filename
-                # Format as complete Tier 1 Markdown
                 content = format_tier1_markdown(md)
-                # Write atomically
-                write_file_atomically(output_path, content)
+                output_path = _publish_markdown(
+                    tier1_dir / filename, content, file_hash
+                )
                 output_files.append(output_path)
                 logger.info(f"Created Tier 1 file: {output_path}")
 
@@ -371,6 +410,7 @@ class Tier1ImportSystem:
             Dictionary mapping source files to their output files
         """
         source_dir = Path(source_dir)
+        _reject_symlinks(source_dir)
         if not source_dir.is_dir():
             raise ImportSystemError(f"Source is not a directory: {source_dir}")
         logger.info(
@@ -379,7 +419,7 @@ class Tier1ImportSystem:
         # Find all files to import
         files = list(source_dir.rglob("*")) if recursive else list(source_dir.iterdir())
         # Filter to only files (not directories)
-        files = [f for f in files if f.is_file()]
+        files = [f for f in files if not f.is_symlink() and f.is_file()]
         logger.info(f"Found {len(files)} files to process")
         results = {}
         duplicates = 0

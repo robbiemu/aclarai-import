@@ -35,6 +35,22 @@ delimit passages. `author=` provides default attribution. Offsets count Unicode
 code points, with an exclusive end. Scope identifies the source namespace.
 No provider is contacted.
 
+### Migrating raw document IDs
+
+Use a different source ID for each independent document in a scope, even
+when two documents contain identical text. Keep the same source ID when
+revising a document. The importer now assigns `document/<digest>` as the unit
+ID, using the full lowercase SHA-256 hex digest of the UTF-8 source ID.
+The text digest still identifies the revision. Claimify appends passage and
+candidate positions to that unit ID.
+
+Earlier builds used the literal `document` for every source, so extracted
+citations such as `document/0/0` could be ambiguous. Existing records keep
+their original IDs. Before replacing an earlier import, back it up and
+review the old and new citations by scope, source, revision and passage.
+Rebuild dependent links and review proposals with the new IDs. Matching
+text or positions alone cannot establish the same occurrence.
+
 ## Convert a local export
 
 ```python
@@ -55,14 +71,23 @@ with TemporaryDirectory() as scratch:
 - `ImportOrchestrator` returns UI statuses and conversion results in memory.
   `convert(manager, scope, source_id, path)` reads UTF-8 and returns documents
   with spans into each rendered artifact and the original byte digest, source
-  ID and converter name. Generated block IDs can change on a new rendering.
+  ID and converter name. Reserve `<source_id>/0`, `<source_id>/1` and so on
+  for the converter's outputs. Review mappings if a plugin changes their
+  order. Generated block IDs can change on a new rendering.
 - `Tier1ImportSystem` accepts UTF-8 or Latin-1, writes Markdown under
   `conversations/` and records paths and SHA-256 digests locally under
   `.aclarai/import_logs/imported_files.json`. Set `tier1=` and `logs=` to
-  customize these locations. Repeated bytes raise `DuplicateDetectionError`.
-  Writes replace individual files atomically. A batch and its duplicate log
-  are separate writes. Use one writer and a dedicated destination since
-  coincident filenames can replace earlier files. Keep input folders separate.
+  customize these locations. Choose relative paths inside the destination
+  without `..` or symlinks. Repeated bytes already in the log raise
+  `DuplicateDetectionError`.
+- An occupied Markdown filename stays intact. The importer adds an underscore
+  and the first 12 lowercase hex digits of the source file's SHA-256 digest
+  before `.md`, then appends `_2`, `_3` and so on if needed. Use the paths
+  returned by `import_file`. Atomic publication requires hard link support.
+  Keep source and destination paths stable, separate and free of symlinks,
+  including their parent directories. Directory scans skip symlinks. Use one
+  writer. A batch and its best-effort duplicate log are separate writes.
+  Check partial output before retrying to avoid additional copies.
 - Built-in parsing handles speaker lines, timestamped `ENTRY [time] name >> text`
   and a single ChatGPT mapping with a selected `current_node` and text messages.
   It follows the selected parent chain, omitting sibling edits. A missing

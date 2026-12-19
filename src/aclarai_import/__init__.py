@@ -75,8 +75,13 @@ def document(
             )
     if not blocks:
         raise ValueError("empty raw document")
+    if not isinstance(source_id, str):
+        raise ValueError("invalid source ID")
+    # Extraction appends passage and candidate positions to this unit ID.
+    # Keep those names distinct within a scope even for identical source text.
+    unit_id = "document/" + sha256(source_id.encode("utf-8")).hexdigest()
     return Document(
-        Ref(scope, source_id, "document", revision, 0, len(text)),
+        Ref(scope, source_id, unit_id, revision, 0, len(text)),
         kind,
         tuple(blocks),
         author,

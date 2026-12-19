@@ -1,12 +1,42 @@
 """Attributed raw sources. Conversion never grants authority to publish."""
 
+import re
 from hashlib import sha256
 from pathlib import Path
-import re
 
 from aclarai_contracts import Document, Passage, Ref, Scope
 
+from ._raw import is_generated
+from .import_system import DuplicateDetectionError, ImportSystemError, Tier1ImportSystem
+from .plugin_interface import MarkdownOutput, Plugin, UnknownFormatError
+from .plugin_manager import (
+    ImportOrchestrator,
+    ImportResult,
+    ImportStatus,
+    PluginManager,
+)
+from .plugins import DefaultPlugin, convert_file_to_markdowns, ensure_defaults
+
 API_VERSION = 1
+
+__all__ = [
+    "API_VERSION",
+    "convert",
+    "document",
+    "Plugin",
+    "MarkdownOutput",
+    "UnknownFormatError",
+    "ImportOrchestrator",
+    "ImportResult",
+    "ImportStatus",
+    "PluginManager",
+    "DefaultPlugin",
+    "convert_file_to_markdowns",
+    "ensure_defaults",
+    "DuplicateDetectionError",
+    "ImportSystemError",
+    "Tier1ImportSystem",
+]
 
 
 def document(
@@ -14,11 +44,7 @@ def document(
 ) -> Document:
     if kind not in {"conversation", "paper", "experiment", "markdown"}:
         raise ValueError("unsupported raw format")
-    if (
-        scope.provider == "hindsight"
-        or "hindsight-generated" in text
-        or "<!-- aclarai:review " in text
-    ):
+    if scope.provider == "hindsight" or is_generated(text):
         raise ValueError("existing knowledge and generated text are not raw inputs")
     revision = sha256(text.encode()).hexdigest()
     blocks = []
@@ -65,11 +91,7 @@ def convert(manager, scope, source_id, path: Path):
     """
     raw = path.read_bytes()
     text = raw.decode("utf-8")
-    if (
-        scope.provider == "hindsight"
-        or "hindsight-generated" in text
-        or "<!-- aclarai:review " in text
-    ):
+    if scope.provider == "hindsight" or is_generated(text):
         raise ValueError("not an eligible raw input")
     plugin = manager.find_accepting_plugin(text)
     if plugin is None:

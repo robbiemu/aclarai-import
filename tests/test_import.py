@@ -1,7 +1,8 @@
-import pytest
 from types import SimpleNamespace
+
+import pytest
 from aclarai_contracts import Scope
-from aclarai_import import document, convert
+from aclarai_import import convert, document
 
 
 @pytest.mark.parametrize("kind", ["conversation", "paper", "experiment", "markdown"])

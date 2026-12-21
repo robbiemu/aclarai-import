@@ -1,22 +1,33 @@
 # aclarai-import
 
-Read permitted raw sources as attributed passages or convert conversation exports
-to Tier 1 Markdown. The 0.2.0 beta targets Python 3.11+ and contracts API v1.
-Its only runtime dependency is `aclarai-contracts==0.2.0`. The component runs
-without an application checkout, configuration files, a database or a model.
+This library turns a selected chat export into attributed passages for [aclarai](https://github.com/robbiemu/aclarai). It provides the default client's parser. Use the client for an end-to-end vault, or this library to inspect conversations in memory. No database, model or login is required.
 
-## Install and try it
+## Read a conversation
 
-From a coordinated release wheelhouse containing both packages, run
+Use Python 3.11+ in a fresh environment. From the extracted 0.4.0 kit, install this library and its only dependency, `aclarai-contracts==0.4.0`.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels 'aclarai-import==0.2.0'
+python -m pip install --no-index --find-links ./wheels aclarai-import==0.4.0
 ```
 
-Once the coordinated release is available on your configured Python index,
-use `python -m pip install 'aclarai-import==0.2.0'`. For local development
-with matching contracts available, install `python -m pip install '.[test]'`
-and run `python -m pytest tests`.
+```python
+from aclarai_contracts import Scope
+from aclarai_import import parse_chats
+
+raw = b'[{"id":"site","messages":[{"role":"user","content":"Where should we plant?"}]}]'
+documents, unsupported = parse_chats(Scope("chats", "local"), raw, "export.json")
+assert not unsupported
+turn = documents[0].passages[0]
+assert (turn.role, turn.text) == ("user", "Where should we plant?")
+```
+
+Pass the selected file's UTF-8 bytes and name. `parse_chats` never opens that path or loads plugins. It accepts a ChatGPT-style mapping with a selected `current_node`, a simple `messages` object as above, or an array of conversations with stable string IDs. It keeps visible text and skips hidden, tool and system messages in mapped exports. Simple messages use `user` or `assistant` and text content. Plain `.txt` and `.md` files take one `Name: message` or `ENTRY [time] Name >> message` per nonblank line.
+
+Check the returned one-based positions of unsupported records. A partial selected branch, non-text visible content or unattributed continuation can exclude a whole conversation. Invalid containers and conflicting revisions raise `ValueError`. A filename supplies identity for a plain transcript or single object without an ID. The source revision follows title and turns. Offsets refer to the normalized `speaker: text` sequence joined with line feeds.
+
+## Raw graph documents
+
+The older `document` API below accepts a different input shape. Its spans refer directly to the supplied source text. With matching contracts and test dependencies available, contributors can install `.[test]` from this repository and run `python -m pytest tests`.
 
 ```python
 from aclarai_contracts import Scope
@@ -51,7 +62,7 @@ review the old and new citations by scope, source, revision and passage.
 Rebuild dependent links and review proposals with the new IDs. Matching
 text or positions alone cannot establish the same occurrence.
 
-## Convert a local export
+## Legacy Tier 1 conversion
 
 ```python
 from pathlib import Path
@@ -59,12 +70,13 @@ from tempfile import TemporaryDirectory
 from aclarai_import import ImportOrchestrator, PluginManager, Tier1ImportSystem
 
 with TemporaryDirectory() as scratch:
-    source = Path(scratch) / "session.txt"
+    root = Path(scratch).resolve()
+    source = root / "session.txt"
     source.write_text("Host: Ready\nGuest: Yes", encoding="utf-8")
     manager = PluginManager()
     preview = ImportOrchestrator(manager).import_file(source)
     print(preview.status.value, preview.plugin_used)
-    files = Tier1ImportSystem(Path(scratch) / "output", plugin_manager=manager).import_file(source)
+    files = Tier1ImportSystem(root / "output", plugin_manager=manager).import_file(source)
     print(files[0].name)
 ```
 
@@ -94,7 +106,7 @@ with TemporaryDirectory() as scratch:
   parent, cycle or unsupported selected content yields no conversation.
   Other exports may require a format plugin.
 - Use authorized raw material only. The document APIs reject existing Hindsight
-  knowledge. Generated pages marked `hindsight-generated` and reviewed notes
+  knowledge. Generated pages marked `aclarai-generated` or `hindsight-generated` and reviewed notes
   containing `<!-- aclarai:review ` are excluded before plugin selection.
   Markers cannot identify unmarked private material. Keep vault notes,
   annotations and previously generated output out of the input directory.

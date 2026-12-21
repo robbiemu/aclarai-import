@@ -39,12 +39,15 @@ def _chatgpt_branch(text: str) -> list[dict[str, Any]] | None:
         data = json.loads(text)
     except (ValueError, RecursionError):
         return None
-    if (
-        not isinstance(data, dict)
-        or "mapping" not in data
-        or "current_node" not in data
-    ):
+    if not isinstance(data, dict) or "mapping" not in data:
         return None
+    return mapped_conversation(data)
+
+
+def mapped_conversation(data: dict) -> list[dict[str, Any]]:
+    """Share selected-branch validation between the plugin and batch imports."""
+    if "current_node" not in data:
+        return []
     nodes, current = data["mapping"], data["current_node"]
     if not isinstance(nodes, dict):
         return []
@@ -64,7 +67,7 @@ def _chatgpt_branch(text: str) -> list[dict[str, Any]] | None:
         if not isinstance(message, dict) or not isinstance(message.get("author"), dict):
             return []
         role = message["author"].get("role")
-        metadata = message.get("metadata") or {}
+        metadata = message.get("metadata", {})
         if not isinstance(metadata, dict):
             return []
         if (

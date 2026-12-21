@@ -7,6 +7,7 @@ from pathlib import Path
 from aclarai_contracts import Document, Passage, Ref, Scope
 
 from ._raw import is_generated
+from .chats import parse_chats
 from .import_system import DuplicateDetectionError, ImportSystemError, Tier1ImportSystem
 from .plugin_interface import MarkdownOutput, Plugin, UnknownFormatError
 from .plugin_manager import (
@@ -23,6 +24,7 @@ __all__ = [
     "API_VERSION",
     "convert",
     "document",
+    "parse_chats",
     "Plugin",
     "MarkdownOutput",
     "UnknownFormatError",

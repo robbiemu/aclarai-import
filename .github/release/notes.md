@@ -1,5 +1,11 @@
 # aclarai-import changelog
 
+## 0.4.0 · Local chat exports
+
+- Parse complete, attributed conversations from mapped ChatGPT histories, simple JSON and labelled transcripts. Report unsupported record positions and reject conflicting revisions.
+- Reuse selected-branch validation and keep generated output out of import. Preserve the separate Tier 1 plugin and graph document APIs.
+- Pin contracts 0.4.0, API 1.
+
 ## 0.2.0 · Coordinated beta
 
 - Consolidated file conversion, attribution, plugin registration, default formats, block IDs and Tier 1 import into this standalone package.
